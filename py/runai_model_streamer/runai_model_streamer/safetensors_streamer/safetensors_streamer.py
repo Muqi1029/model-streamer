@@ -409,13 +409,19 @@ class SafetensorsStreamer:
         # metadata reads (the first submissions), so the measurement spans first submission -> last response.
         self.start_time = timer()
 
-        # metadata is created on cpu and each process reads it individually
+        # metadata is created on cpu and each process reads it individually (or shards
+        # across ranks for object storage when is_distributed=True).
         prepare_kwargs: Dict[str, Any] = {"discover_ranks": is_distributed}
         if memory_limit is not None:
             prepare_kwargs["memory_limit"] = memory_limit
         safetensors_metadatas = safetensors_pytorch.prepare_request(
             self.file_streamer, paths, s3_credentials, **prepare_kwargs
         )
+        prepare_elapsed = timer() - self.start_time
+        if prepare_elapsed >= 1.0:
+            logger.info(
+                f"[RunAI Streamer] Prepared headers for {len(paths)} file(s) to {device} in {prepare_elapsed:.2f}s"
+            )
 
         # Every kept name, WITH duplicates - tracked whenever tensor_names or tensor_dsts is
         # given, because both require each streamed name to be unique across files.
