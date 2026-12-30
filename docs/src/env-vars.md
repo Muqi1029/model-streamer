@@ -618,6 +618,25 @@ String
 
 Value of `AWS_ENDPOINT_URL`, or the default S3 url endpoint
 
+### AWS_EC2_METADATA_DISABLED
+
+Disables EC2 Instance Metadata Service (IMDS) lookups in the AWS SDK and boto3.
+
+When unset or empty, the streamer automatically sets `AWS_EC2_METADATA_DISABLED=true` if IMDS is not
+needed: either a non-AWS endpoint is configured (`AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL`), or
+non-IMDS credentials (`AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`, IRSA, ECS/container
+credentials, or `RUNAI_STREAMER_S3_UNSIGNED=1`) and a region (`AWS_REGION`, `AWS_DEFAULT_REGION`, or
+the AWS config profile `region`) are both configured. Set `AWS_EC2_METADATA_DISABLED=false` to
+explicitly keep IMDS enabled.
+
+#### Values accepted
+
+`true` or `false`
+
+#### Default value
+
+Automatically set to `true` under the conditions above; otherwise unset
+
 ### AWS_CA_BUNDLE
 
 Specifies the path to a certificate bundle to use for HTTPS certificate validation.

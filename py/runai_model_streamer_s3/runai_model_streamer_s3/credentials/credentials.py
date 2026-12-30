@@ -1,14 +1,63 @@
 # SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2026 Muqi Li
 # SPDX-License-Identifier: Apache-2.0
 
-from typing import Tuple, Dict, Optional
+import configparser
+from typing import Tuple, Optional
+from urllib.parse import urlsplit
 
 import os
 import boto3
 
 AWS_CA_BUNDLE_ENV = "AWS_CA_BUNDLE"
+AWS_EC2_METADATA_DISABLED_ENV = "AWS_EC2_METADATA_DISABLED"
 RUNAI_STREAMER_S3_UNSIGNED_ENV_VAR = "RUNAI_STREAMER_S3_UNSIGNED"
 RUNAI_STREAMER_NO_BOTO3_SESSION_ENV_VAR = "RUNAI_STREAMER_NO_BOTO3_SESSION"
+
+_AWS_ENDPOINT_SUFFIXES = ("amazonaws.com", "amazonaws.com.cn", "amazonaws.eu")
+
+
+def _is_non_aws_endpoint(endpoint: str) -> bool:
+    s = endpoint.strip()
+    sep = s.find("://")
+    delim = min((i for i in (s.find("/"), s.find("?"), s.find("#")) if i != -1), default=-1)
+    if sep == -1 or (delim != -1 and sep > delim):
+        s = "http://" + s
+    try:
+        host = (urlsplit(s).hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    return bool(host) and not any(host == suffix or host.endswith("." + suffix) for suffix in _AWS_ENDPOINT_SUFFIXES)
+
+
+def _has_profile_region() -> bool:
+    config_file = os.path.expanduser(os.getenv("AWS_CONFIG_FILE") or os.path.join("~", ".aws", "config"))
+    profile = os.getenv("AWS_PROFILE") or os.getenv("AWS_DEFAULT_PROFILE") or "default"
+    sections = ("default", "profile default") if profile == "default" else (f"profile {profile}", profile)
+    parser = configparser.RawConfigParser(strict=False)
+    try:
+        if not parser.read(config_file):
+            return False
+    except (OSError, configparser.Error, UnicodeError):
+        return False
+    return any(bool(parser.get(sec, "region", fallback="").strip()) for sec in sections if parser.has_section(sec))
+
+
+def _maybe_disable_ec2_metadata() -> None:
+    if os.getenv(AWS_EC2_METADATA_DISABLED_ENV):
+        return
+    endpoint = os.getenv("AWS_ENDPOINT_URL_S3") or os.getenv("AWS_ENDPOINT_URL")
+    if endpoint and _is_non_aws_endpoint(endpoint):
+        os.environ[AWS_EC2_METADATA_DISABLED_ENV] = "true"
+        return
+    has_creds = (
+        bool(os.getenv("AWS_ACCESS_KEY_ID") and os.getenv("AWS_SECRET_ACCESS_KEY"))
+        or bool(os.getenv("AWS_WEB_IDENTITY_TOKEN_FILE") and os.getenv("AWS_ROLE_ARN"))
+        or bool(os.getenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI") or os.getenv("AWS_CONTAINER_CREDENTIALS_FULL_URI"))
+        or os.getenv(RUNAI_STREAMER_S3_UNSIGNED_ENV_VAR, "0") == "1"
+    )
+    if has_creds and (os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or _has_profile_region()):
+        os.environ[AWS_EC2_METADATA_DISABLED_ENV] = "true"
 
 class S3Credentials:
     def __init__(
@@ -40,6 +89,8 @@ def get_credentials(credentials: Optional[S3Credentials] = None) -> Tuple[Option
         - boto3.Session object (or None when no session is created)
         - S3Credentials object with the resolved credentials (or the provided ones)
     """
+
+    _maybe_disable_ec2_metadata()
 
     # CA bundle resolution (AWS_CA_BUNDLE env or the profile "ca_bundle" setting)
     # is handled by the C++ layer, so no boto3 session is needed for unsigned or

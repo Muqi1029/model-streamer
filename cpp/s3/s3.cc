@@ -1,6 +1,7 @@
 /*
  * SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-FileCopyrightText: Copyright (c) 2025 Google LLC
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Muqi Li
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -18,21 +19,12 @@
 #include "utils/env/env.h"
 #include "utils/semver/semver.h"
 
-// For connecting to s3 providers other then aws:
+// For connecting to s3 providers other than aws:
 // 1. uri should be in the format s3://bucket/path
 // 2. endpoint url must be provided with environment variable AWS_ENDPOINT_URL_S3 or AWS_ENDPOINT_URL (AWS_ENDPOINT_URL_S3 takes precedence)
-// 3. set environment variable AWS_EC2_METADATA_DISABLED = true
-// 4. set RUNAI_STREAMER_S3_USE_VIRTUAL_ADDRESSING = 0
-// 5. Credentials can be provided in ~/.aws/credentials file or by passing environment variables AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
-
-// e.g. gcs: AWS_ENDPOINT_URL="https://storage.googleapis.com" RUNAI_STREAMER_S3_USE_VIRTUAL_ADDRESSING=0 AWS_EC2_METADATA_DISABLED=true <streamer app> s3://bucket/path
-// e.g. seaweedfs: AWS_ENDPOINT_URL="http://localhost:9000" RUNAI_STREAMER_S3_USE_VIRTUAL_ADDRESSING=0 AWS_EC2_METADATA_DISABLED=true AWS_ACCESS_KEY_ID="testkey" AWS_SECRET_ACCESS_KEY="testsecret"
-
-// Important: for s3 compatible (e.g. seaweedfs) run the streamer with AWS_EC2_METADATA_DISABLED=true - see https://github.com/aws/aws-sdk-cpp/issues/1410
-// This is because the Aws::ClientConfiguration c'tor tries to retrieve the region from the aws server, which causes a 5 seconds delay
-// The ClientConfigurationProvider needs to be created before creating ClientConfiguration and S3Client in order to set the environment variable
-// Then the ClientConfigurationProvider object should be destructed for restoring the environment variable
-// Note: this workaround should be removed if the Aws::S3Crt::ClientConfiguration will accept shouldDisableIMDS
+// 3. set RUNAI_STREAMER_S3_USE_VIRTUAL_ADDRESSING = 0
+// 4. Credentials can be provided in ~/.aws/credentials file or by passing environment variables AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
+// AWS_EC2_METADATA_DISABLED=true is set automatically by S3Init when unset for non-AWS endpoints or when non-IMDS credentials and a region are both configured.
 
 namespace runai::llm::streamer::impl::s3
 {

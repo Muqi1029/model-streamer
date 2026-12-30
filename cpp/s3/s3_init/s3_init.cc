@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: Copyright (c) 2024-2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Muqi Li
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -10,8 +11,13 @@
 #include <aws/core/http/curl/CurlHttpClient.h>
 #include <aws/core/http/standard/StandardHttpRequest.h>
 
+#include <cctype>
 #include <csignal>
+#include <cstdlib>
+#include <cstring>
 #include <memory>
+#include <string>
+#include <string_view>
 
 #include "s3/s3_init/s3_init.h"
 #include "s3/fallback_http_client/fallback_http_client.h"
@@ -109,6 +115,74 @@ struct CaHttpClientFactory : Aws::Http::HttpClientFactory
     const bool _install_sigpipe_handler;
 };
 
+bool has_env(const char * name)
+{
+    const char * v = std::getenv(name);
+    return v != nullptr && v[0] != '\0';
+}
+
+bool is_non_aws_endpoint(const char * endpoint)
+{
+    std::string url(endpoint);
+    const auto first = url.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return false;
+    url = url.substr(first, url.find_last_not_of(" \t\r\n") - first + 1);
+    const auto scheme = url.find("://");
+    const auto delim = url.find_first_of("/?#");
+    if (scheme == std::string::npos || (delim != std::string::npos && scheme > delim))
+    {
+        url.insert(0, "http://");
+    }
+
+    Aws::String host = Aws::Http::URI(url.c_str()).GetAuthority();
+    while (!host.empty() && host.back() == '.') host.pop_back();
+    if (host.empty()) return false;
+    for (char & c : host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+    for (std::string_view suffix : {"amazonaws.com", "amazonaws.com.cn", "amazonaws.eu"})
+    {
+        if (host == suffix ||
+            (host.size() > suffix.size() && host[host.size() - suffix.size() - 1] == '.' &&
+             host.compare(host.size() - suffix.size(), suffix.size(), suffix.data(), suffix.size()) == 0))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+void maybe_disable_ec2_metadata()
+{
+    if (has_env("AWS_EC2_METADATA_DISABLED"))
+    {
+        return;
+    }
+    const char * ep = std::getenv("AWS_ENDPOINT_URL_S3");
+    if (ep == nullptr || ep[0] == '\0')
+    {
+        ep = std::getenv("AWS_ENDPOINT_URL");
+    }
+    if (ep == nullptr || ep[0] == '\0' || !is_non_aws_endpoint(ep))
+    {
+        const char * unsigned_val = std::getenv("RUNAI_STREAMER_S3_UNSIGNED");
+        const bool has_creds =
+            (has_env("AWS_ACCESS_KEY_ID") && has_env("AWS_SECRET_ACCESS_KEY")) ||
+            (has_env("AWS_WEB_IDENTITY_TOKEN_FILE") && has_env("AWS_ROLE_ARN")) ||
+            has_env("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI") ||
+            has_env("AWS_CONTAINER_CREDENTIALS_FULL_URI") ||
+            (unsigned_val != nullptr && std::strcmp(unsigned_val, "1") == 0);
+        const bool has_region = has_creds && (
+            has_env("AWS_REGION") || has_env("AWS_DEFAULT_REGION") ||
+            !Aws::Config::GetCachedConfigValue(Aws::Auth::GetConfigProfileName(), "region").empty());
+        if (!has_region)
+        {
+            return;
+        }
+    }
+    ::setenv("AWS_EC2_METADATA_DISABLED", "true", 1);
+    LOG(DEBUG) << "Automatically set AWS_EC2_METADATA_DISABLED=true";
+}
+
 } // namespace
 
 S3Init::S3Init()
@@ -129,6 +203,10 @@ S3Init::S3Init()
     };
 
     Aws::InitAPI(options);
+
+    // Run after Aws::InitAPI so the SDK config cache is ready for profile region lookup, and before
+    // any S3Client worker threads start because setenv is not thread-safe.
+    maybe_disable_ec2_metadata();
 }
 
 S3Init::~S3Init()

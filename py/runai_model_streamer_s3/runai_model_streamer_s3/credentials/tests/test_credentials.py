@@ -1,13 +1,16 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2026 Muqi Li
 # SPDX-License-Identifier: Apache-2.0
 
 import os
+import tempfile
 import unittest
 from unittest.mock import patch, MagicMock
 
 from runai_model_streamer_s3.credentials.credentials import (
     get_credentials,
     AWS_CA_BUNDLE_ENV,
+    AWS_EC2_METADATA_DISABLED_ENV,
     RUNAI_STREAMER_S3_UNSIGNED_ENV_VAR,
     RUNAI_STREAMER_NO_BOTO3_SESSION_ENV_VAR,
 )
@@ -110,6 +113,87 @@ class TestGetCredentialsUnsigned(unittest.TestCase):
         self.assertIsNone(session)
         self.assertIs(creds, provided)
         mock_boto3.Session.assert_not_called()
+
+
+class TestAutoDisableEc2Metadata(unittest.TestCase):
+    def _run(self, env):
+        base = {"AWS_CONFIG_FILE": "/nonexistent"}
+        base.update(env)
+        with patch.dict(os.environ, base, clear=True):
+            get_credentials(None)
+            return os.environ.get(AWS_EC2_METADATA_DISABLED_ENV)
+
+    def test_non_aws_endpoints_disable_imds(self):
+        for endpoint in (
+            "http://localhost:9000",
+            "https://storage.googleapis.com",
+            "localhost:9000",
+            "http://[::1]:9000",
+            "https://notamazonaws.com",
+        ):
+            with self.subTest(endpoint=endpoint):
+                self.assertEqual(self._run({"AWS_ENDPOINT_URL": endpoint}), "true")
+        # AWS_ENDPOINT_URL_S3 takes precedence; empty falls back to AWS_ENDPOINT_URL.
+        self.assertIsNone(self._run({
+            "AWS_ENDPOINT_URL_S3": "https://s3-fips.us-gov-west-1.amazonaws.com",
+            "AWS_ENDPOINT_URL": "http://localhost:9000",
+        }))
+        self.assertEqual(self._run({
+            "AWS_ENDPOINT_URL_S3": "",
+            "AWS_ENDPOINT_URL": "http://localhost:9000",
+        }), "true")
+
+    def test_aws_endpoints_and_clean_env_keep_imds_enabled(self):
+        self.assertIsNone(self._run({}))
+        for endpoint in (
+            "https://s3.us-east-1.amazonaws.com",
+            "https://s3.cn-north-1.amazonaws.com.cn",
+            "https://s3.eusc-de-east-1.amazonaws.eu",
+            "http://",
+            "http://:9000",
+        ):
+            with self.subTest(endpoint=endpoint):
+                self.assertIsNone(self._run({"AWS_ENDPOINT_URL_S3": endpoint}))
+
+    def test_credentials_with_region_disable_imds(self):
+        # Credentials alone keep IMDS enabled for EC2 region discovery.
+        self.assertIsNone(self._run({"AWS_ACCESS_KEY_ID": "k", "AWS_SECRET_ACCESS_KEY": "s"}))
+        self.assertIsNone(self._run({"AWS_REGION": "us-west-2"}))
+        self.assertEqual(self._run({
+            "AWS_ACCESS_KEY_ID": "k", "AWS_SECRET_ACCESS_KEY": "s", "AWS_REGION": "us-west-2",
+        }), "true")
+        self.assertEqual(self._run({
+            "AWS_WEB_IDENTITY_TOKEN_FILE": "/tok", "AWS_ROLE_ARN": "arn:aws:iam::1:role/r",
+            "AWS_DEFAULT_REGION": "us-east-1",
+        }), "true")
+        self.assertEqual(self._run({
+            "AWS_CONTAINER_CREDENTIALS_FULL_URI": "http://169.254.170.23/v1/creds",
+            "AWS_REGION": "us-east-1",
+        }), "true")
+        self.assertEqual(self._run({
+            RUNAI_STREAMER_S3_UNSIGNED_ENV_VAR: "1", "AWS_REGION": "us-east-1",
+        }), "true")
+
+        with tempfile.NamedTemporaryFile("w", delete=False) as f:
+            f.write("[profile custom]\nregion = eu-central-1\n")
+            cfg_path = f.name
+        try:
+            self.assertEqual(self._run({
+                "AWS_CONFIG_FILE": cfg_path, "AWS_PROFILE": "custom",
+                "AWS_ACCESS_KEY_ID": "k", "AWS_SECRET_ACCESS_KEY": "s",
+            }), "true")
+        finally:
+            os.unlink(cfg_path)
+
+    def test_preserves_explicit_setting(self):
+        self.assertEqual(self._run({
+            AWS_EC2_METADATA_DISABLED_ENV: "false",
+            "AWS_ENDPOINT_URL": "http://localhost:9000",
+        }), "false")
+        self.assertEqual(self._run({
+            AWS_EC2_METADATA_DISABLED_ENV: "",
+            "AWS_ENDPOINT_URL": "http://localhost:9000",
+        }), "true")
 
 
 if __name__ == "__main__":

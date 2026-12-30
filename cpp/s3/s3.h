@@ -1,5 +1,6 @@
 /*
  * SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Muqi Li
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -22,12 +23,8 @@
 //    This parameter controls the parsing of the URL
 //    By setting this option, you control whether the SDK uses virtual-hosted–style URLs (i.e., bucketname.s3.amazonaws.com) or path-style URLs (i.e., s3.amazonaws.com/bucketname).
 //
-// 4. Set environment variable AWS_EC2_METADATA_DISABLED = true
-//    See https://github.com/aws/aws-sdk-cpp/issues/1410
-//    This is because the Aws::ClientConfiguration c'tor tries to retrieve the region from the aws server, which causes a 5 seconds delay
-//    The ClientConfigurationProvider needs to be created before creating ClientConfiguration and S3Client in order to set the environment variable
-//    Then the ClientConfigurationProvider object should be destructed for restoring the environment variable
-//    Note: this workaround should be removed if the Aws::S3Crt::ClientConfiguration will accept shouldDisableIMDS
+// 4. AWS_EC2_METADATA_DISABLED=true is set automatically by S3Init when unset for non-AWS endpoints
+//    or when non-IMDS credentials and a region are both configured (set AWS_EC2_METADATA_DISABLED=false to override)
 //
 // 5. Credentials can be provided in ~/.aws/credentials file or by passing environment variables AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
 //

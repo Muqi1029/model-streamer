@@ -498,7 +498,8 @@ You should set the following variables:
  * `AWS_ACCESS_KEY_ID`: Set this to the Interoperability Access ID for your GCS bucket
  * `AWS_SECRET_ACCESS_KEY`: Set this to the Interoperability Secret for your GCS bucket
  * `AWS_ENDPOINT_URL`: Set this to `https://storage.googleapis.com`
- * `AWS_EC2_METADATA_DISABLED`: Set this to `true`
+
+`AWS_EC2_METADATA_DISABLED` is set to `true` automatically for non-AWS endpoints unless already set.
 
 See [HMAC keys](https://cloud.google.com/storage/docs/authentication/hmackeys) for more information.
 
@@ -513,13 +514,12 @@ To load tensors from S3 compatible object store, define the following environmen
 
 ```bash
 export AWS_ENDPOINT_URL="https://your-s3-endpoint.example.com"
-export AWS_EC2_METADATA_DISABLED=true
 export RUNAI_STREAMER_S3_USE_VIRTUAL_ADDRESSING=0
 ```
 
 Setting the environment variable `AWS_ENDPOINT_URL` is mandatory. Alternatively set `AWS_ENDPOINT_URL_S3`, which applies to S3 only and takes precedence over `AWS_ENDPOINT_URL` - use it when other AWS services (e.g. STS for IRSA credentials) must keep their own endpoint
 
-Setting the environment variable `AWS_EC2_METADATA_DISABLED` is needed in order to avoid a delay of few seconds, which happens only when the aws s3 sdk is used for compatible storage as explained [here](https://github.com/aws/aws-sdk-cpp/issues/1410)   
+When `AWS_EC2_METADATA_DISABLED` is unset or empty, the streamer sets it to `true` automatically for non-AWS endpoints (and when non-IMDS credentials and a region are both configured) to avoid IMDS lookup delays ([aws-sdk-cpp#1410](https://github.com/aws/aws-sdk-cpp/issues/1410)). Set `AWS_EC2_METADATA_DISABLED=false` to override this.
 
 `RUNAI_STREAMER_S3_USE_VIRTUAL_ADDRESSING=0` is the recommended setting for S3 compatible stores. It sends path-style requests (`https://<endpoint>/<bucket>/<key>`) instead of the virtual-hosted requests (`https://<bucket>.<endpoint>/<key>`) of the AWS S3 default `1`.
 
